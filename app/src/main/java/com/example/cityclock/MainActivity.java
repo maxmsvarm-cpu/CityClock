@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     private static final long RESYNC_MS = 6L * 60L * 60L * 1000L;
     private boolean tickerRunning = false;
     private volatile boolean syncInProgress = false;
+    private volatile String lastError = "";
 
     private static final class TimeAnchor {
         final long serverEpochMillis;
@@ -123,53 +124,90 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
-    private void loadTimes(boolean force) {
-        if (syncInProgress) return;
-        if (!force && !anchors.isEmpty() && SystemClock.elapsedRealtime() - lastSync < RESYNC_MS) {
-            updateDisplayedTimes(); render(); return;
-        }
-        syncInProgress = true;
-        Set<String> zones = new LinkedHashSet<>();
-        for (City c : cities) zones.add(c.zone);
-        status.setText("Синхронизация точного времени с интернетом…");
-        CountDownLatch latch = new CountDownLatch(zones.size());
-        for (String zone : zones) network.execute(() -> {
-            long requestStart = SystemClock.elapsedRealtime();
+    private Long fetchEpochMillisForZone(String zone) throws Exception {
+        String encoded = URLEncoder.encode(zone, StandardCharsets.UTF_8.name());
+        String[] endpoints = {
+            "https://timeapi.io/api/Time/current/zone?timeZone=" + encoded,
+            "https://worldtimeapi.org/api/timezone/" + zone
+        };
+        Exception lastEx = null;
+        for (String endpoint : endpoints) {
             HttpURLConnection conn = null;
             try {
-                String encoded = URLEncoder.encode(zone, StandardCharsets.UTF_8.name());
-                URL url = new URL("https://timeapi.io/api/Time/current/zone?timeZone=" + encoded);
+                URL url = new URL(endpoint);
                 conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET"); conn.setConnectTimeout(12000); conn.setReadTimeout(12000);
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/json");
                 int code = conn.getResponseCode();
                 InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
                 StringBuilder body = new StringBuilder();
                 if (in != null) {
                     BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-                    String line; while ((line = br.readLine()) != null) body.append(line);
+                    String line;
+                    while ((line = br.readLine()) != null) body.append(line);
                     br.close();
                 }
-                if (code >= 200 && code < 300) {
-                    JSONObject json = new JSONObject(body.toString());
-                    String date = json.optString("date", "");
-                    String time = json.optString("time", "");
-                    if (!date.isEmpty() && time.length() >= 8) {
-                        SimpleDateFormat parser = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
-                        parser.setLenient(false);
-                        parser.setTimeZone(TimeZone.getTimeZone(zone));
-                        Date parsed = parser.parse(date + " " + time.substring(0, 8));
-                        if (parsed != null) {
-                            long requestEnd = SystemClock.elapsedRealtime();
-                            long midpoint = requestStart + (requestEnd - requestStart) / 2L;
-                            anchors.put(zone, new TimeAnchor(parsed.getTime(), midpoint));
-                        }
-                    }
+                if (code < 200 || code >= 300) {
+                    throw new IOException("HTTP " + code);
                 }
-            } catch (JSONException | ParseException | IOException | RuntimeException ignored) {
-                // Keep the last good anchor if this request fails.
+                JSONObject json = new JSONObject(body.toString());
+                String date = json.optString("date", "");
+                String time = json.optString("time", "");
+                if (!date.isEmpty() && time.length() >= 8) {
+                    SimpleDateFormat parser = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+                    parser.setLenient(false);
+                    parser.setTimeZone(TimeZone.getTimeZone(zone));
+                    Date parsed = parser.parse(date + " " + time.substring(0, 8));
+                    if (parsed != null) return parsed.getTime();
+                }
+                String dt = json.optString("dateTime", json.optString("datetime", ""));
+                if (dt.length() >= 19) {
+                    String clean = dt.substring(0, 19).replace('T', ' ');
+                    SimpleDateFormat parser = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+                    parser.setLenient(false);
+                    parser.setTimeZone(TimeZone.getTimeZone(zone));
+                    Date parsed = parser.parse(clean);
+                    if (parsed != null) return parsed.getTime();
+                }
+                throw new JSONException("Unexpected JSON format");
+            } catch (Exception ex) {
+                lastEx = ex;
             } finally {
                 if (conn != null) conn.disconnect();
+            }
+        }
+        throw lastEx != null ? lastEx : new IOException("No response");
+    }
+
+    private void loadTimes(boolean force) {
+        if (syncInProgress) return;
+        if (!force && !anchors.isEmpty() && SystemClock.elapsedRealtime() - lastSync < RESYNC_MS) {
+            updateDisplayedTimes(); render(); return;
+        }
+        syncInProgress = true;
+        lastError = "";
+        Set<String> zones = new LinkedHashSet<>();
+        for (City c : cities) zones.add(c.zone);
+        status.setText("Синхронизация точного времени с интернетом…");
+        CountDownLatch latch = new CountDownLatch(zones.size());
+        for (String zone : zones) network.execute(() -> {
+            long requestStart = SystemClock.elapsedRealtime();
+            try {
+                Long epochMillis = fetchEpochMillisForZone(zone);
+                if (epochMillis != null) {
+                    long requestEnd = SystemClock.elapsedRealtime();
+                    long midpoint = requestStart + (requestEnd - requestStart) / 2L;
+                    anchors.put(zone, new TimeAnchor(epochMillis, midpoint));
+                }
+            } catch (Exception ex) {
+                String msg = ex.getClass().getSimpleName();
+                if (ex.getMessage() != null && !ex.getMessage().isEmpty()) {
+                    msg += ": " + ex.getMessage();
+                }
+                lastError = msg;
+            } finally {
                 latch.countDown();
             }
         });
@@ -180,8 +218,12 @@ public class MainActivity extends Activity {
             handler.post(() -> {
                 syncInProgress = false;
                 updateDisplayedTimes();
-                if (anchors.isEmpty()) status.setText("Не удалось получить время. Проверьте интернет.");
-                else status.setText("Синхронизировано с TimeAPI.io · часы обновляются каждую секунду");
+                if (anchors.isEmpty()) {
+                    String err = lastError.isEmpty() ? "Проверьте интернет." : lastError;
+                    status.setText("Не удалось получить время (" + err + ")");
+                } else {
+                    status.setText("Синхронизировано · часы обновляются каждую секунду");
+                }
                 render();
                 startTicker();
             });
