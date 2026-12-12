@@ -16,6 +16,8 @@ import java.net.URLEncoder;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.io.*;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -163,7 +165,7 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (ParseException | IOException | RuntimeException ignored) {
                 // Keep the last good anchor if this request fails.
             } finally {
                 if (conn != null) conn.disconnect();
