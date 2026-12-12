@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
+import org.json.JSONException;
 import org.json.JSONObject;
 import java.net.HttpURLConnection;
 import java.net.URLEncoder;
@@ -165,7 +166,7 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
-            } catch (ParseException | IOException | RuntimeException ignored) {
+            } catch (JSONException | ParseException | IOException | RuntimeException ignored) {
                 // Keep the last good anchor if this request fails.
             } finally {
                 if (conn != null) conn.disconnect();
