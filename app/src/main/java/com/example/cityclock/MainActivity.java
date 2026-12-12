@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -15,6 +16,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -40,6 +42,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -49,8 +52,8 @@ public class MainActivity extends Activity {
     private final List<City> cities = new ArrayList<>();
     // Each zone stores a server-derived instant paired with Android's monotonic clock.
     // This keeps the displayed clock moving smoothly even if the device wall clock changes.
-    private final Map<String, TimeAnchor> anchors = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<String, String> timeByZone = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, TimeAnchor> anchors = new ConcurrentHashMap<>();
+    private final Map<String, String> timeByZone = new ConcurrentHashMap<>();
     private final ExecutorService network = Executors.newFixedThreadPool(8);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LinearLayout content;
@@ -167,13 +170,12 @@ public class MainActivity extends Activity {
         float pad = size * 0.20f;
         canvas.drawArc(pad, pad, size - pad, size - pad, 35f, 285f, false, paint);
 
-        // Arrow head at the end of the arc
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         fill.setStyle(Paint.Style.FILL);
         fill.setColor(Color.WHITE);
         float tipX = size * 0.78f;
         float tipY = size * 0.34f;
-        android.graphics.Path arrow = new android.graphics.Path();
+        Path arrow = new Path();
         arrow.moveTo(tipX, tipY);
         arrow.lineTo(tipX - size * 0.18f, tipY - size * 0.05f);
         arrow.lineTo(tipX - size * 0.05f, tipY + size * 0.16f);
