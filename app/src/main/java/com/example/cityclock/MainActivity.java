@@ -1,37 +1,61 @@
 package com.example.cityclock;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.graphics.Typeface;
-import android.graphics.Color;
 import android.view.Gravity;
-import android.view.View;
-import android.widget.*;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import org.json.JSONException;
 import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
-import java.net.URLEncoder;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.io.*;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
-import java.util.*;
-import java.util.concurrent.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TimeZone;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
     private final List<City> cities = new ArrayList<>();
     // Each zone stores a server-derived instant paired with Android's monotonic clock.
     // This keeps the displayed clock moving smoothly even if the device wall clock changes.
-    private final Map<String, TimeAnchor> anchors = new ConcurrentHashMap<>();
-    private final Map<String, String> timeByZone = new ConcurrentHashMap<>();
+    private final Map<String, TimeAnchor> anchors = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, String> timeByZone = new java.util.concurrent.ConcurrentHashMap<>();
     private final ExecutorService network = Executors.newFixedThreadPool(8);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LinearLayout content;
     private TextView status;
+    private ImageButton refreshButton;
     private long lastSync;
     private static final long RESYNC_MS = 6L * 60L * 60L * 1000L;
     private boolean tickerRunning = false;
@@ -84,9 +108,88 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        applyCustomAppIcon();
         seedCities();
         buildUi();
         loadTimes(false);
+    }
+
+    private void applyCustomAppIcon() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            Bitmap icon = createClockBitmap(192);
+            setTaskDescription(new ActivityManager.TaskDescription("Время в США и Канаде", icon, Color.rgb(16, 24, 40)));
+        }
+    }
+
+    private Bitmap createClockBitmap(int size) {
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+
+        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bg.setColor(Color.rgb(16, 24, 40));
+        canvas.drawRoundRect(0, 0, size, size, size * 0.22f, size * 0.22f, bg);
+
+        float cx = size / 2f;
+        float cy = size / 2f;
+        float radius = size * 0.33f;
+
+        Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ring.setStyle(Paint.Style.STROKE);
+        ring.setStrokeWidth(size * 0.055f);
+        ring.setColor(Color.rgb(96, 165, 250));
+        canvas.drawCircle(cx, cy, radius, ring);
+
+        Paint hand = new Paint(Paint.ANTI_ALIAS_FLAG);
+        hand.setStyle(Paint.Style.STROKE);
+        hand.setStrokeCap(Paint.Cap.ROUND);
+        hand.setColor(Color.WHITE);
+        hand.setStrokeWidth(size * 0.055f);
+        canvas.drawLine(cx, cy, cx, cy - radius * 0.62f, hand);
+        canvas.drawLine(cx, cy, cx + radius * 0.48f, cy + radius * 0.15f, hand);
+
+        Paint center = new Paint(Paint.ANTI_ALIAS_FLAG);
+        center.setColor(Color.rgb(96, 165, 250));
+        canvas.drawCircle(cx, cy, size * 0.045f, center);
+
+        return bmp;
+    }
+
+    private Bitmap createRefreshIconBitmap(int size) {
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(size * 0.10f);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setColor(Color.WHITE);
+
+        float pad = size * 0.20f;
+        canvas.drawArc(pad, pad, size - pad, size - pad, 35f, 285f, false, paint);
+
+        // Arrow head at the end of the arc
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(Color.WHITE);
+        float tipX = size * 0.78f;
+        float tipY = size * 0.34f;
+        android.graphics.Path arrow = new android.graphics.Path();
+        arrow.moveTo(tipX, tipY);
+        arrow.lineTo(tipX - size * 0.18f, tipY - size * 0.05f);
+        arrow.lineTo(tipX - size * 0.05f, tipY + size * 0.16f);
+        arrow.close();
+        canvas.drawPath(arrow, fill);
+
+        return bmp;
+    }
+
+    private int getStatusBarHeight() {
+        int result = 0;
+        int resourceId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (resourceId > 0) {
+            result = getResources().getDimensionPixelSize(resourceId);
+        }
+        return Math.max(result, dp(24));
     }
 
     private void seedCities() {
@@ -113,14 +216,54 @@ public class MainActivity extends Activity {
 
     private void buildUi() {
         getWindow().getDecorView().setSystemUiVisibility(0);
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(Color.rgb(246,248,252));
-        LinearLayout header = new LinearLayout(this); header.setOrientation(LinearLayout.VERTICAL); header.setPadding(dp(20), dp(22), dp(20), dp(18)); header.setBackgroundColor(Color.rgb(16,24,40));
-        TextView title = text("Время в США и Канаде", 23, Color.WHITE, true); header.addView(title);
-        TextView subtitle = text("Города сгруппированы по местному времени", 13, Color.rgb(197,207,224), false); subtitle.setPadding(0, dp(6), 0, 0); header.addView(subtitle);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.rgb(246, 248, 252));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        int topInset = getStatusBarHeight() + dp(12);
+        header.setPadding(dp(20), topInset, dp(16), dp(18));
+        header.setBackgroundColor(Color.rgb(16, 24, 40));
+
+        LinearLayout headerText = new LinearLayout(this);
+        headerText.setOrientation(LinearLayout.VERTICAL);
+        TextView title = text("Время в США и Канаде", 22, Color.WHITE, true);
+        headerText.addView(title);
+        TextView subtitle = text("Города сгруппированы по местному времени", 13, Color.rgb(197, 207, 224), false);
+        subtitle.setPadding(0, dp(5), 0, 0);
+        headerText.addView(subtitle);
+        header.addView(headerText, new LinearLayout.LayoutParams(0, -2, 1));
+
+        refreshButton = new ImageButton(this);
+        int btnSize = dp(42);
+        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(btnSize, btnSize);
+        btnParams.leftMargin = dp(12);
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setShape(GradientDrawable.OVAL);
+        btnBg.setColor(Color.rgb(30, 41, 59));
+        btnBg.setStroke(dp(1), Color.rgb(71, 85, 105));
+        refreshButton.setBackground(btnBg);
+        refreshButton.setImageBitmap(createRefreshIconBitmap(dp(24)));
+        refreshButton.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        refreshButton.setContentDescription("Обновить сейчас");
+        refreshButton.setOnClickListener(v -> loadTimes(true));
+        header.addView(refreshButton, btnParams);
+
         root.addView(header);
-        status = text("Загружаем актуальное время…", 13, Color.rgb(75,85,99), false); status.setPadding(dp(18), dp(12), dp(18), dp(8)); root.addView(status);
-        ScrollView scroll = new ScrollView(this); content = new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL); content.setPadding(dp(14), dp(4), dp(14), dp(20)); scroll.addView(content); root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        Button refresh = new Button(this); refresh.setText("Обновить сейчас"); refresh.setOnClickListener(v -> loadTimes(true)); root.addView(refresh);
+
+        status = text("Загружаем актуальное время…", 13, Color.rgb(75, 85, 99), false);
+        status.setPadding(dp(18), dp(12), dp(18), dp(8));
+        root.addView(status);
+
+        ScrollView scroll = new ScrollView(this);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(14), dp(4), dp(14), dp(28));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
         setContentView(root);
     }
 
@@ -188,6 +331,7 @@ public class MainActivity extends Activity {
         }
         syncInProgress = true;
         lastError = "";
+        if (refreshButton != null) refreshButton.setEnabled(false);
         Set<String> zones = new LinkedHashSet<>();
         for (City c : cities) zones.add(c.zone);
         status.setText("Синхронизация точного времени с интернетом…");
@@ -217,6 +361,7 @@ public class MainActivity extends Activity {
             lastSync = SystemClock.elapsedRealtime();
             handler.post(() -> {
                 syncInProgress = false;
+                if (refreshButton != null) refreshButton.setEnabled(true);
                 updateDisplayedTimes();
                 if (anchors.isEmpty()) {
                     String err = lastError.isEmpty() ? "Проверьте интернет." : lastError;
